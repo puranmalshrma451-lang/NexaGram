@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NexaGram</string>
+    <string name="title_activity_main">NexaGram</string>
+    <string name="package_name">com.nexagram.app</string>
+    <string name="custom_url_scheme">com.nexagram.app</string>
+</resources>

@@ -1,13 +1,22 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import {
-  Home, Search, Compass, Clapperboard, MessageCircle,
-  Heart, PlusSquare, UserRound, LogOut, Bookmark,
-  ImagePlus, Bell
+  Home,
+  Search,
+  Compass,
+  Clapperboard,
+  MessageCircle,
+  Heart,
+  PlusSquare,
+  UserRound,
+  LogOut,
+  Bookmark,
+  ImagePlus,
+  Bell,
 } from "lucide-react";
 
 type Post = {
@@ -31,29 +40,45 @@ export default function HomePage() {
   const [saved, setSaved] = useState<string[]>([]);
   const [caption, setCaption] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Loading NexaGram…");
 
   const load = useCallback(async () => {
     if (!supabase) {
-      setMessage("Supabase connection is not configured.");
+      setMessage("Supabase is not configured.");
       return;
     }
 
-    const { data: auth } = await supabase.auth.getSession();
-    const current = auth.session;
-    setSession(current);
+    const { data: sessionData, error: sessionError } =
+      await supabase.auth.getSession();
+
+    if (sessionError) {
+      setMessage(sessionError.message);
+      return;
+    }
+
+    const currentSession = sessionData.session;
+    setSession(currentSession);
 
     const { data, error } = await supabase
       .from("posts")
       .select(`
-        id,user_id,caption,image_url,created_at,
-        profiles!posts_user_id_fkey(username,full_name,avatar_url),
-        likes(user_id),
-        comments(id,body,user_id)
+        id,
+        user_id,
+        caption,
+        image_url,
+        created_at,
+        profiles!posts_user_id_fkey (
+          username,
+          full_name,
+          avatar_url
+        ),
+        likes ( user_id ),
+        comments ( id, body, user_id )
       `)
-      .order("created_at", { ascending: false })
-      .limit(30);
+      .order("created_at", { ascending: false });
 
     if (error) {
       setMessage(error.message);
@@ -62,13 +87,15 @@ export default function HomePage() {
 
     setPosts((data || []) as unknown as Post[]);
 
-    if (current) {
-      const { data: savedRows } = await supabase
+    if (currentSession) {
+      const { data: savedRows, error: savedError } = await supabase
         .from("saved_posts")
         .select("post_id")
-        .eq("user_id", current.user.id);
+        .eq("user_id", currentSession.user.id);
 
-      setSaved((savedRows || []).map((row) => row.post_id));
+      if (!savedError) {
+        setSaved((savedRows || []).map((row) => row.post_id));
+      }
     } else {
       setSaved([]);
     }
@@ -77,33 +104,65 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    load();
-
-    if (!supabase) return;
-
-    const { data: listener } = supabase.auth.onAuthStateChange(() => {
-      load();
-    });
-
-    return () => listener.subscription.unsubscribe();
-  }, [load]);
-
-  async function createPost(e: React.FormEvent) {
-    e.preventDefault();
-
-    if (!supabase || !session) {
-      setMessage("Please log in before posting.");
+    if (!supabase) {
+      setMessage("Supabase is not configured.");
       return;
     }
 
-    if (!caption.trim()) return;
+    load();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      load();
+    });
+
+    return () => subscription.unsubscribe();
+  }, [load]);
+
+  async function createPost(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    if (!supabase || !session) {
+      setMessage("Please log in to create a post.");
+      return;
+    }
+
+    if (!caption.trim() && !selectedFile && !imageUrl.trim()) {
+      setMessage("Please write a caption or select a photo.");
+      return;
+    }
 
     setBusy(true);
+    setMessage("Sharing your post…");
+
+    let finalImageUrl = imageUrl.trim() || null;
+
+    if (selectedFile) {
+      const extension = selectedFile.name.split(".").pop() || "jpg";
+      const filePath = `${session.user.id}/${crypto.randomUUID()}.${extension}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("post-media")
+        .upload(filePath, selectedFile);
+
+      if (uploadError) {
+        setBusy(false);
+        setMessage(uploadError.message);
+        return;
+      }
+
+      const { data } = supabase.storage
+        .from("post-media")
+        .getPublicUrl(filePath);
+
+      finalImageUrl = data.publicUrl;
+    }
 
     const { error } = await supabase.from("posts").insert({
       user_id: session.user.id,
       caption: caption.trim(),
-      image_url: imageUrl.trim() || null,
+      image_url: finalImageUrl,
     });
 
     setBusy(false);
@@ -115,7 +174,13 @@ export default function HomePage() {
 
     setCaption("");
     setImageUrl("");
-    setMessage("Post shared!");
+    setSelectedFile(null);
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+
+    setMessage("पोस्ट सफलतापूर्वक शेयर हो गई!");
     await load();
   }
 
@@ -130,7 +195,9 @@ export default function HomePage() {
     );
 
     const result = alreadyLiked
-      ? await supabase.from("likes").delete()
+      ? await supabase
+          .from("likes")
+          .delete()
           .eq("post_id", post.id)
           .eq("user_id", session.user.id)
       : await supabase.from("likes").insert({
@@ -138,8 +205,11 @@ export default function HomePage() {
           user_id: session.user.id,
         });
 
-    if (result.error) setMessage(result.error.message);
-    else await load();
+    if (result.error) {
+      setMessage(result.error.message);
+    } else {
+      await load();
+    }
   }
 
   async function addComment(postId: string) {
@@ -158,8 +228,11 @@ export default function HomePage() {
       body: body.trim(),
     });
 
-    if (error) setMessage(error.message);
-    else await load();
+    if (error) {
+      setMessage(error.message);
+    } else {
+      await load();
+    }
   }
 
   async function toggleSave(postId: string) {
@@ -171,7 +244,9 @@ export default function HomePage() {
     const isSaved = saved.includes(postId);
 
     const result = isSaved
-      ? await supabase.from("saved_posts").delete()
+      ? await supabase
+          .from("saved_posts")
+          .delete()
           .eq("post_id", postId)
           .eq("user_id", session.user.id)
       : await supabase.from("saved_posts").insert({
@@ -189,7 +264,14 @@ export default function HomePage() {
 
   async function signOut() {
     if (!supabase) return;
-    await supabase.auth.signOut();
+
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
     setSession(null);
     await load();
   }
@@ -197,18 +279,38 @@ export default function HomePage() {
   return (
     <main className="shell">
       <aside className="sidebar">
-        <div className="brand">Nexa<span>Gram</span></div>
+        <div className="brand">
+          Nexa<span>Gram</span>
+        </div>
 
         <nav>
-          <Link className="active" href="/"><Home /> Home</Link>
-          <Link href="/explore"><Search /> Search / Explore</Link>
-          <Link href="/stories"><Compass /> Stories</Link>
-          <Link href="/reels"><Clapperboard /> Reels</Link>
-          <Link href="/messages"><MessageCircle /> Messages</Link>
-          <Link href="/notifications"><Bell /> Notifications</Link>
-          <a href="#create"><PlusSquare /> Create</a>
-          <Link href="/profile"><UserRound /> Profile</Link>
-          <Link href="/saved"><Bookmark /> Saved</Link>
+          <Link className="active" href="/">
+            <Home /> Home
+          </Link>
+          <Link href="/explore">
+            <Search /> Search / Explore
+          </Link>
+          <Link href="/stories">
+            <Compass /> Stories
+          </Link>
+          <Link href="/reels">
+            <Clapperboard /> Reels
+          </Link>
+          <Link href="/messages">
+            <MessageCircle /> Messages
+          </Link>
+          <Link href="/notifications">
+            <Bell /> Notifications
+          </Link>
+          <a href="#create">
+            <PlusSquare /> Create
+          </a>
+          <Link href="/profile">
+            <UserRound /> Profile
+          </Link>
+          <Link href="/saved">
+            <Bookmark /> Saved
+          </Link>
         </nav>
 
         <button className="quiet" onClick={signOut}>
@@ -218,19 +320,25 @@ export default function HomePage() {
 
       <section className="main">
         <header className="mobileHead">
-          <div className="brand">Nexa<span>Gram</span></div>
-          <Link className="iconBtn" href="/login">Log in</Link>
+          <div className="brand">
+            Nexa<span>Gram</span>
+          </div>
+          <Link className="iconBtn" href="/login">
+            Log in
+          </Link>
         </header>
 
         <div className="stories">
-          {["Your story", "Explore", "Community", "Moments"].map((name, i) => (
-            <Link className="story" href="/stories" key={name}>
-              <div className={"storyRing " + (i === 0 ? "own" : "")}>
-                <div>{i === 0 ? "+" : name[0]}</div>
-              </div>
-              <small>{name}</small>
-            </Link>
-          ))}
+          {["Your story", "Explore", "Community", "Moments"].map(
+            (name, i) => (
+              <Link className="story" href="/stories" key={name}>
+                <div className={"storyRing " + (i === 0 ? "own" : "")}>
+                  <div>{i === 0 ? "+" : name[0]}</div>
+                </div>
+                <small>{name}</small>
+              </Link>
+            )
+          )}
         </div>
 
         <div className="feedHead">
@@ -259,11 +367,35 @@ export default function HomePage() {
             placeholder="Image URL (optional)"
           />
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) =>
+              setSelectedFile(e.target.files?.[0] || null)
+            }
+            disabled={!session || busy}
+          />
+
+          {selectedFile && (
+            <small>चुनी गई फोटो: {selectedFile.name}</small>
+          )}
+
           <div className="composerFoot">
             <small>
-              {session ? "Posting as " + session.user.email : "Login required"}
+              {session
+                ? "Posting as " + session.user.email
+                : "Login required"}
             </small>
-            <button disabled={busy || !caption.trim()}>
+
+            <button
+              type="submit"
+              disabled={
+                busy ||
+                !session ||
+                (!caption.trim() && !selectedFile && !imageUrl.trim())
+              }
+            >
               {busy ? "Sharing…" : "Share post"}
             </button>
           </div>
@@ -272,7 +404,9 @@ export default function HomePage() {
         {message && <p className="notice">{message}</p>}
 
         {posts.length === 0 && !message && (
-          <div className="empty">No posts yet. Be the first to share!</div>
+          <div className="empty">
+            No posts yet. Be the first to share!
+          </div>
         )}
 
         <div className="posts">
@@ -280,17 +414,25 @@ export default function HomePage() {
             const liked = post.likes?.some(
               (like) => like.user_id === session?.user?.id
             );
+
             const isSaved = saved.includes(post.id);
-            const username = post.profiles?.username || "nexagram_user";
+            const username =
+              post.profiles?.username || "nexagram_user";
 
             return (
               <article className="post" key={post.id}>
                 <div className="postTop">
-                  <div className="avatar">{username[0].toUpperCase()}</div>
+                  <div className="avatar">
+                    {username[0].toUpperCase()}
+                  </div>
+
                   <div>
                     <b>@{username}</b>
-                    <small>{new Date(post.created_at).toLocaleString()}</small>
+                    <small>
+                      {new Date(post.created_at).toLocaleString()}
+                    </small>
                   </div>
+
                   <span className="dots">•••</span>
                 </div>
 
@@ -303,7 +445,10 @@ export default function HomePage() {
                 )}
 
                 <div className="postActions">
-                  <button onClick={() => toggleLike(post)} aria-label="Like">
+                  <button
+                    onClick={() => toggleLike(post)}
+                    aria-label="Like"
+                  >
                     <Heart
                       fill={liked ? "#ed4956" : "none"}
                       color={liked ? "#ed4956" : "currentColor"}
@@ -327,7 +472,9 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                <b className="likes">{post.likes?.length || 0} likes</b>
+                <b className="likes">
+                  {post.likes?.length || 0} likes
+                </b>
 
                 <p className="caption">
                   <b>@{username}</b> {post.caption}
@@ -350,22 +497,33 @@ export default function HomePage() {
           <div className="avatar large">
             {session?.user?.email?.[0]?.toUpperCase() || "N"}
           </div>
+
           <div>
             <b>{session?.user?.email || "Welcome to NexaGram"}</b>
-            <small>{session ? "Your account" : "Join the community"}</small>
+            <small>
+              {session ? "Your account" : "Join the community"}
+            </small>
           </div>
         </div>
 
         <div className="suggest">
           <b>New to NexaGram?</b>
-          <p>Create an account to follow people, share posts and connect.</p>
-          <Link className="primary full" href="/signup">Sign up</Link>
+          <p>
+            Create an account to follow people, share posts and connect.
+          </p>
+
+          <Link className="primary full" href="/signup">
+            Sign up
+          </Link>
+
           <Link className="loginLink" href="/login">
             Already have an account? Log in
           </Link>
         </div>
 
-        <small className="muted">About · Help · Privacy · Terms</small>
+        <small className="muted">
+          About · Help · Privacy · Terms
+        </small>
         <small className="muted">© 2026 NEXAGRAM</small>
       </aside>
     </main>
