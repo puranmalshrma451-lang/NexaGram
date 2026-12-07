@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -41,9 +41,11 @@ export default function HomePage() {
   const [caption, setCaption] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("Loading NexaGram…");
+  const [message, setMessage] = useState("Loading NexaGramâ€¦");
 
   const load = useCallback(async () => {
     if (!supabase) {
@@ -134,7 +136,7 @@ export default function HomePage() {
     }
 
     setBusy(true);
-    setMessage("Sharing your post…");
+    setMessage("Sharing your postâ€¦");
 
     let finalImageUrl = imageUrl.trim() || null;
 
@@ -175,12 +177,14 @@ export default function HomePage() {
     setCaption("");
     setImageUrl("");
     setSelectedFile(null);
+    setPreviewUrl("");
+    setCreateOpen(false);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
 
-    setMessage("पोस्ट सफलतापूर्वक शेयर हो गई!");
+    setMessage("à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¸à¤«à¤²à¤¤à¤¾à¤ªà¥‚à¤°à¥à¤µà¤• à¤¶à¥‡à¤¯à¤° à¤¹à¥‹ à¤—à¤ˆ!");
     await load();
   }
 
@@ -302,9 +306,9 @@ export default function HomePage() {
           <Link href="/notifications">
             <Bell /> Notifications
           </Link>
-          <a href="#create">
+          <button type="button" className="createNav" onClick={() => setCreateOpen(true)}>
             <PlusSquare /> Create
-          </a>
+          </button>
           <Link href="/profile">
             <UserRound /> Profile
           </Link>
@@ -346,60 +350,68 @@ export default function HomePage() {
           <span>For you</span>
         </div>
 
-        <form id="create" className="composer" onSubmit={createPost}>
-          <div className="composerTitle">
-            <ImagePlus /> Create a post
+        <button type="button" className="createTrigger" onClick={() => setCreateOpen(true)}>
+  <PlusSquare /> Create a post
+</button>
+
+{createOpen && (
+  <div className="modalOverlay" onClick={() => setCreateOpen(false)}>
+    <div className="createModal" onClick={(e) => e.stopPropagation()}>
+      <div className="modalHeader">
+        <h2>Create new post</h2>
+        <button type="button" onClick={() => setCreateOpen(false)}>×</button>
+      </div>
+
+      <form className="composer" onSubmit={createPost}>
+        <textarea
+          value={caption}
+          onChange={(e) => setCaption(e.target.value)}
+          placeholder="Write a caption..."
+        />
+
+        <input
+          value={imageUrl}
+          onChange={(e) => setImageUrl(e.target.value)}
+          placeholder="Image URL (optional)"
+        />
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          onChange={(e) => {
+            const file = e.target.files?.[0] || null;
+            setSelectedFile(file);
+            setPreviewUrl(file ? URL.createObjectURL(file) : "");
+          }}
+          disabled={!session || busy}
+        />
+
+        {selectedFile && <small>{selectedFile.name}</small>}
+
+        {previewUrl && (
+          <div className="mediaPreview">
+            {selectedFile?.type.startsWith("video/") ? (
+              <video src={previewUrl} controls />
+            ) : (
+              <img src={previewUrl} alt="Post preview" />
+            )}
           </div>
+        )}
 
-          <textarea
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            placeholder={
-              session
-                ? "Share something with your community…"
-                : "Log in to create a post"
-            }
-          />
-
-          <input
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-            placeholder="Image URL (optional)"
-          />
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) =>
-              setSelectedFile(e.target.files?.[0] || null)
-            }
-            disabled={!session || busy}
-          />
-
-          {selectedFile && (
-            <small>चुनी गई फोटो: {selectedFile.name}</small>
-          )}
-
-          <div className="composerFoot">
-            <small>
-              {session
-                ? "Posting as " + session.user.email
-                : "Login required"}
-            </small>
-
-            <button
-              type="submit"
-              disabled={
-                busy ||
-                !session ||
-                (!caption.trim() && !selectedFile && !imageUrl.trim())
-              }
-            >
-              {busy ? "Sharing…" : "Share post"}
-            </button>
-          </div>
-        </form>
+        <div className="composerFoot">
+          <small>{session ? "Posting as " + session.user.email : "Login required"}</small>
+          <button
+            type="submit"
+            disabled={busy || !session || (!caption.trim() && !selectedFile && !imageUrl.trim())}
+          >
+            {busy ? "Sharing..." : "Share post"}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+)}
 
         {message && <p className="notice">{message}</p>}
 
@@ -433,16 +445,16 @@ export default function HomePage() {
                     </small>
                   </div>
 
-                  <span className="dots">•••</span>
+                  <span className="dots">â€¢â€¢â€¢</span>
                 </div>
 
                 {post.image_url && (
-                  <img
-                    className="postImage"
-                    src={post.image_url}
-                    alt="Post media"
-                  />
-                )}
+  /\.(mp4|webm|mov|m4v)(\?|$)/i.test(post.image_url) ? (
+    <video className="postImage" src={post.image_url} controls playsInline preload="metadata" />
+  ) : (
+    <img className="postImage" src={post.image_url} alt="Post media" />
+  )
+)}
 
                 <div className="postActions">
                   <button
@@ -522,10 +534,19 @@ export default function HomePage() {
         </div>
 
         <small className="muted">
-          About · Help · Privacy · Terms
+          About Â· Help Â· Privacy Â· Terms
         </small>
-        <small className="muted">© 2026 NEXAGRAM</small>
+        <small className="muted">Â© 2026 NEXAGRAM</small>
       </aside>
     </main>
   );
 }
+
+
+
+
+
+
+
+
+
